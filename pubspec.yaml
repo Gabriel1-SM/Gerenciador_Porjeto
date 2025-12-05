@@ -11,8 +11,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  mysql1: ^0.20.0
+  mysql_client: ^0.0.26
   shared_preferences: ^2.2.2
+  mysql1: ^0.20.0
   
 dev_dependencies:
   flutter_test:

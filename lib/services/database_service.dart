@@ -6,27 +6,30 @@ import '../models/person.dart';
 
 // ==== CONFIGURAÇÃO MYSQL ====
 class MySQLService {
-  static late MySqlConnection _connection;
+  static late MySqlConnection _connection;  // Conexão única com MySQL
   
+  // Inicializa conexão com banco de dados MySQL
   static Future<void> initialize() async {
     final settings = ConnectionSettings(
-      host: 'localhost',
-      port: 3306,
-      user: 'root',
-      password: '01221940',
-      db: 'gerenciador_projetos',
+      host: '127.0.0.1',      // Endereço do servidor
+      port: 3306,             // Porta padrão MySQL
+      user: 'app',            // Usuário do banco
+      password: 'MyApp@1234', // Senha de acesso
+      db: 'gerenciador_projetos', // Nome do banco
     );
     
     try {
       _connection = await MySqlConnection.connect(settings);
-      print('✅ Conectado ao MySQL com sucesso!');
+      print('Conectado ao MySQL com sucesso!');
     } catch (e) {
-      print('❌ Erro ao conectar MySQL: $e');
-      rethrow;
+      print('Dê uma olhada no Mysql $e');
+      rethrow; // Propaga erro para ser tratado pelo DatabaseService
     }
   }
 
-  // PEOPLE CRUD
+  // CRUD PARA PESSOAS ==============================================
+  
+  // Cria nova pessoa e retorna ID gerado
   static Future<int> createPerson(Person person) async {
     final result = await _connection.query(
       'INSERT INTO people (name, email, role, phone, createdAt) VALUES (?, ?, ?, ?, ?)',
@@ -35,17 +38,19 @@ class MySQLService {
         person.email, 
         person.role, 
         person.phone,
-        person.createdAt.millisecondsSinceEpoch
+        person.createdAt.millisecondsSinceEpoch // Converte data para timestamp
       ]
     );
-    return result.insertId!;
+    return result.insertId!; // Retorna ID auto-incrementado
   }
   
+  // Recupera todas as pessoas ordenadas por data de criação
   static Future<List<Person>> getPeople() async {
     final results = await _connection.query('SELECT * FROM people ORDER BY createdAt DESC');
     return results.map((row) => Person.fromMap(row.fields)).toList();
   }
   
+  // Atualiza dados de uma pessoa existente
   static Future<void> updatePerson(int id, Person person) async {
     await _connection.query(
       'UPDATE people SET name = ?, email = ?, role = ?, phone = ? WHERE id = ?',
@@ -53,12 +58,16 @@ class MySQLService {
     );
   }
   
+  // Remove pessoa do banco
   static Future<void> deletePerson(int id) async {
     await _connection.query('DELETE FROM people WHERE id = ?', [id]);
   }
 
-  // PROJECTS CRUD
+  // CRUD PARA PROJETOS =============================================
+  
+  // Cria novo projeto
   static Future<int> createProject(Project project) async {
+    // Converte lista de IDs para string (ex: "1,2,3")
     final teamMembersJson = project.teamMembers.isNotEmpty 
         ? _listToJson(project.teamMembers) 
         : null;
@@ -68,7 +77,7 @@ class MySQLService {
       [
         project.title,
         project.description,
-        project.dueDate.millisecondsSinceEpoch,
+        project.dueDate.millisecondsSinceEpoch, // Data como timestamp
         project.status,
         project.createdAt.millisecondsSinceEpoch,
         teamMembersJson
@@ -77,14 +86,20 @@ class MySQLService {
     return result.insertId!;
   }
   
+  // Recupera todos os projetos
   static Future<List<Project>> getProjects() async {
-    final results = await _connection.query('SELECT * FROM projects ORDER BY createdAt DESC');
+    final results = await _connection.query('SELECT * FROM projects');
     return results.map((row) {
-      final fields = row.fields;
+      final fields = Map<String, dynamic>.from(row.fields);
+      
+      // Converte teamMembers para string (trata Blob do MySQL)
+      fields['teamMembers'] = fields['teamMembers']?.toString() ?? '';
+      
       return Project.fromMap(fields);
     }).toList();
   }
   
+  // Atualiza projeto existente
   static Future<void> updateProject(int id, Project project) async {
     final teamMembersJson = project.teamMembers.isNotEmpty 
         ? _listToJson(project.teamMembers) 
@@ -103,11 +118,14 @@ class MySQLService {
     );
   }
   
+  // Remove projeto do banco
   static Future<void> deleteProject(int id) async {
     await _connection.query('DELETE FROM projects WHERE id = ?', [id]);
   }
 
-  // TEAM MANAGEMENT
+  // GERENCIAMENTO DE EQUIPE =======================================
+  
+  // Define equipe de um projeto
   static Future<void> setProjectTeam(int projectId, List<int> teamMembers) async {
     final teamMembersJson = _listToJson(teamMembers);
     await _connection.query(
@@ -116,6 +134,7 @@ class MySQLService {
     );
   }
   
+  // Recupera equipe de um projeto específico
   static Future<List<int>> getProjectTeam(int projectId) async {
     final results = await _connection.query(
       'SELECT teamMembers FROM projects WHERE id = ?',
@@ -123,37 +142,49 @@ class MySQLService {
     );
     
     if (results.isEmpty) return [];
-    final teamMembersJson = results.first['teamMembers'] as String?;
-    if (teamMembersJson == null || teamMembersJson.isEmpty) return [];
     
-    return _jsonToList(teamMembersJson);
+    final teamMembers = results.first['teamMembers'];
+    final teamStr = teamMembers?.toString() ?? '';
+    
+    if (teamStr.isEmpty) return [];
+    
+    // Converte string "1,2,3" para lista [1, 2, 3]
+    return teamStr.split(',')
+      .map((e) => int.tryParse(e.trim()) ?? 0)
+      .where((id) => id > 0) // Filtra IDs válidos
+      .toList();
   }
 
-  // HELPERS
+  // FUNÇÕES AUXILIARES ============================================
+  
+  // Converte lista para string separada por vírgulas
   static String _listToJson(List<int> list) {
     return list.join(',');
   }
   
+  // Converte string separada por vírgulas para lista
   static List<int> _jsonToList(String json) {
     if (json.isEmpty) return [];
     return json.split(',').map((e) => int.parse(e.trim())).toList();
   }
 }
 
-// ==== DATABASE SERVICE PRINCIPAL ====
+// ==== DATABASE SERVICE PRINCIPAL ERRO ====
 class DatabaseService {
-  static bool useMySQL = true;
+  static bool useMySQL = true; // Controla se usa MySQL ou fallback
   
   DatabaseService();
 
+  // Inicializa serviço (tenta MySQL primeiro)
   static Future<void> initialize() async {
     if (useMySQL) {
       await MySQLService.initialize();
     }
   }
 
-  // ===== MÉTODOS DE INSTÂNCIA =====
+  // ===== MÉTODOS PRINCIPAIS  ERRO =====
   
+  // Retorna estatísticas do sistema
   Future<Map<String, dynamic>> getStats() async {
     final projects = await getProjects();
     final people = await getPeople();
@@ -161,6 +192,7 @@ class DatabaseService {
     final totalProjects = projects.length;
     final totalPeople = people.length;
     
+    // Conta projetos por status
     final completedProjects = projects.where((p) => p.status == 'Concluído').length;
     final inProgressProjects = projects.where((p) => p.status == 'Em Andamento').length;
     final pendingProjects = projects.where((p) => p.status == 'Pendente').length;
@@ -174,12 +206,14 @@ class DatabaseService {
     };
   }
   
+  // MÉTODOS PARA PESSOAS ==========================================
+  
   Future<List<Person>> getPeople() async {
     if (useMySQL) {
       try {
         return await MySQLService.getPeople();
       } catch (e) {
-        print('❌ Erro MySQL getPeople, usando fallback: $e');
+        print('Dê uma olhada no MySQL:$e');
         useMySQL = false;
         return _getPeopleFallback();
       }
@@ -193,7 +227,7 @@ class DatabaseService {
       try {
         return await MySQLService.createPerson(person);
       } catch (e) {
-        print('❌ Erro MySQL addPerson, usando fallback: $e');
+        print('Dê uma olhada no MySQL: $e');
         useMySQL = false;
         return _addPersonFallback(person);
       }
@@ -207,7 +241,7 @@ class DatabaseService {
       try {
         await MySQLService.updatePerson(id, person);
       } catch (e) {
-        print('❌ Erro MySQL updatePerson, usando fallback: $e');
+        print('Dê uma olhada no MySQL: $e');
         useMySQL = false;
         await _updatePersonFallback(id, person);
       }
@@ -221,7 +255,7 @@ class DatabaseService {
       try {
         await MySQLService.deletePerson(id);
       } catch (e) {
-        print('❌ Erro MySQL deletePerson, usando fallback: $e');
+        print('Dê uma olhada no MySQL: $e');
         useMySQL = false;
         await _deletePersonFallback(id);
       }
@@ -230,12 +264,14 @@ class DatabaseService {
     }
   }
 
+  // MÉTODOS PARA PROJETOS =========================================
+  
   Future<List<Project>> getProjects() async {
     if (useMySQL) {
       try {
         return await MySQLService.getProjects();
       } catch (e) {
-        print('❌ Erro MySQL getProjects, usando fallback: $e');
+        print('Dê uma olhada no MySQL: $e');
         useMySQL = false;
         return _getProjectsFallback();
       }
@@ -249,7 +285,7 @@ class DatabaseService {
       try {
         return await MySQLService.createProject(project);
       } catch (e) {
-        print('❌ Erro MySQL addProject, usando fallback: $e');
+        print('Dê uma olhada no MySQL: $e');
         useMySQL = false;
         return _addProjectFallback(project);
       }
@@ -263,7 +299,7 @@ class DatabaseService {
       try {
         await MySQLService.updateProject(id, project);
       } catch (e) {
-        print('❌ Erro MySQL updateProject, usando fallback: $e');
+        print('Dê uma olhada no MySQL: $e');
         useMySQL = false;
         await _updateProjectFallback(id, project);
       }
@@ -277,7 +313,7 @@ class DatabaseService {
       try {
         await MySQLService.deleteProject(id);
       } catch (e) {
-        print('❌ Erro MySQL deleteProject, usando fallback: $e');
+        print('Dê uma olhada no MySQL: $e');
         useMySQL = false;
         await _deleteProjectFallback(id);
       }
@@ -291,7 +327,7 @@ class DatabaseService {
       try {
         await MySQLService.setProjectTeam(projectId, teamMembers);
       } catch (e) {
-        print('❌ Erro MySQL setProjectTeam, usando fallback: $e');
+        print('Dê uma olhada no MySQL: $e');
         useMySQL = false;
         await _setProjectTeamFallback(projectId, teamMembers);
       }
@@ -300,12 +336,12 @@ class DatabaseService {
     }
   }
 
-  // ===== MÉTODOS FALLBACK =====
-  
+  // ===== Falhas ====================
+  // Usados quando MySQL não está disponível
   static Future<List<Person>> _getPeopleFallback() async {
     final prefs = await SharedPreferences.getInstance();
     final peopleString = prefs.getString('people') ?? '[]';
-    final List<dynamic> peopleJson = json.decode(peopleString);
+    final List<dynamic> peopleJson = json.decode(peopleString);l
     return peopleJson.map((item) => Person.fromMap(item)).toList();
   }
   
@@ -354,6 +390,7 @@ class DatabaseService {
     return projectsJson.map((item) => Project.fromMap(item)).toList();
   }
   
+  // CORREÇÃO: Nome do método estava errado (_addProjectERROS)
   static Future<int> _addProjectFallback(Project project) async {
     final prefs = await SharedPreferences.getInstance();
     final projects = await _getProjectsFallback();
